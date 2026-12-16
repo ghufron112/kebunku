@@ -36,7 +36,7 @@ const DEFAULT_SETTINGS: SystemSettings = {
   esp32BaseUrl: DEFAULT_ESP32_BASE_URL,
   mode: 'auto',
   maxDuration: MAX_PUMP_SECONDS,
-  demoMode: true,
+  demoMode: false,
   useLiveWeatherInDemo: false,
   latitude: -6.2088,
   longitude: 106.8456,
@@ -65,10 +65,13 @@ function loadSettings(): SystemSettings {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<SystemSettings>;
+    const storedUrl = normalizeBaseUrl(parsed.esp32BaseUrl || DEFAULT_SETTINGS.esp32BaseUrl);
+    const migratedFromOldDefault = storedUrl === 'http://192.168.4.1';
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
-      esp32BaseUrl: normalizeBaseUrl(parsed.esp32BaseUrl || DEFAULT_SETTINGS.esp32BaseUrl),
+      esp32BaseUrl: migratedFromOldDefault ? DEFAULT_SETTINGS.esp32BaseUrl : storedUrl,
+      demoMode: migratedFromOldDefault ? false : (parsed.demoMode ?? DEFAULT_SETTINGS.demoMode),
       maxDuration: clampIrrigationDuration(
         parsed.maxDuration ?? DEFAULT_SETTINGS.maxDuration,
         MAX_PUMP_SECONDS

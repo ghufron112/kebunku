@@ -239,7 +239,7 @@ export const Settings: React.FC<SettingsProps> = ({
             type="url"
             value={urlInput}
             onChange={(e) => setUrlInput(e.target.value)}
-            placeholder="http://192.168.4.1"
+            placeholder="http://192.168.43.225"
             className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-sm text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/25 focus:border-emerald-500"
           />
           <p className="text-xs text-slate-400 dark:text-slate-500">

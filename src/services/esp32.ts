@@ -6,7 +6,7 @@ import { clampIrrigationDuration, MAX_PUMP_SECONDS } from '../utils/formatters';
  * Can be overridden via VITE_ESP32_BASE_URL or Settings page (localStorage).
  */
 export const DEFAULT_ESP32_BASE_URL: string =
-  import.meta.env.VITE_ESP32_BASE_URL || 'http://192.168.4.1';
+  import.meta.env.VITE_ESP32_BASE_URL || 'http://192.168.43.225';
 
 const SETTINGS_STORAGE_KEY = 'kebunku_settings_v1';
 const REQUEST_TIMEOUT_MS = 4000;
