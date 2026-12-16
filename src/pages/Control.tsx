@@ -42,6 +42,8 @@ interface ControlProps {
   effectiveRainChance: number | null;
   esp32Connection: Esp32ConnectionState;
   autoPostponed: boolean;
+  actionMessage: string | null;
+  onDismissMessage: () => void;
   onModeChange: (mode: IrrigationMode) => void;
   onStartPump: (seconds: number) => void;
   onStopPump: () => void;
@@ -60,6 +62,8 @@ export const Control: React.FC<ControlProps> = ({
   effectiveRainChance,
   esp32Connection,
   autoPostponed,
+  actionMessage,
+  onDismissMessage,
   onModeChange,
   onStartPump,
   onStopPump,
@@ -145,6 +149,21 @@ export const Control: React.FC<ControlProps> = ({
               : 'Sensor tanah atau peluang hujan tidak valid.'
           }
         />
+      )}
+
+      {actionMessage && (
+        <div className="bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/60 rounded-2xl px-4 py-3 flex items-center justify-between gap-3">
+          <span className="text-sm text-emerald-900 dark:text-emerald-200 font-medium">
+            {actionMessage}
+          </span>
+          <button
+            type="button"
+            onClick={onDismissMessage}
+            className="text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:text-emerald-900 dark:hover:text-emerald-100"
+          >
+            Tutup
+          </button>
+        </div>
       )}
 
       {sensorLoading && !sensor ? (

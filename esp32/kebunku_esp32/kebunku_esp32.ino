@@ -319,6 +319,7 @@ void sendCorsHeaders() {
   server.sendHeader("Access-Control-Allow-Origin", "*");
   server.sendHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   server.sendHeader("Access-Control-Allow-Headers", "Content-Type, Accept");
+  server.sendHeader("Access-Control-Allow-Private-Network", "true");
 }
 
 void handleOptions() {

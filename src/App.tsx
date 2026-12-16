@@ -106,6 +106,8 @@ export function App() {
                 effectiveRainChance={system.effectiveRainChance}
                 esp32Connection={system.esp32Connection}
                 autoPostponed={system.autoPostponed}
+                actionMessage={system.actionMessage}
+                onDismissMessage={() => system.setActionMessage(null)}
                 onModeChange={system.changeMode}
                 onStartPump={system.startPump}
                 onStopPump={system.stopPump}

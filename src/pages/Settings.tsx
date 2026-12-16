@@ -61,6 +61,9 @@ export const Settings: React.FC<SettingsProps> = ({
     await onUpdateSettings({ esp32BaseUrl: urlInput });
     const ok = await onTestConnection(urlInput);
     setTestResult(ok ? 'success' : 'failed');
+    if (ok && settings.demoMode) {
+      await onUpdateSettings({ esp32BaseUrl: urlInput, demoMode: false });
+    }
   };
 
   return (
@@ -125,7 +128,7 @@ export const Settings: React.FC<SettingsProps> = ({
               </div>
               {testResult === 'success' && (
                 <p className="text-xs text-emerald-600 dark:text-emerald-400 font-medium mt-1">
-                  Berhasil terhubung ke ESP32.
+                  Berhasil terhubung ke ESP32. Mode Live ESP32 aktif.
                 </p>
               )}
               {testResult === 'failed' && (
