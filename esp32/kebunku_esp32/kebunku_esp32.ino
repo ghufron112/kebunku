@@ -90,7 +90,19 @@ unsigned long lastAutoWaterMs = 0;
 unsigned long lastSensorReadMs = 0;
 unsigned long lastWeatherFetchMs = 0;
 unsigned long lastLcdRefreshMs = 0;
+unsigned long lastLcdReinitMs = 0;
 uint8_t lcdPage = 0;
+
+constexpr unsigned long LCD_REINIT_INTERVAL_MS = 60UL * 1000UL;
+
+// Pulihkan LCD I2C jika terkena noise EMI saat relay/pompa menyala atau mati
+void recoverLcd() {
+  delay(80);
+  Wire.begin(PIN_SDA, PIN_SCL);
+  Wire.setClock(50000); // 50 kHz lebih tahan noise EMI daripada 100 kHz
+  lcd.init();
+  lcd.backlight();
+}
 
 // ===================== 5. HELPER RELAY & KEAMANAN POMPA =====================
 void setRelayState(bool on) {
@@ -121,6 +133,7 @@ void startPump(int durationSeconds) {
   pumpStartMs = millis();
   pumpTargetMs = (unsigned long)safeSec * 1000UL;
   setRelayState(true);
+  recoverLcd();
   Serial.printf("[PUMP] ON selama %d detik\n", safeSec);
 }
 
@@ -128,6 +141,7 @@ void stopPump(bool manualOff) {
   setRelayState(false);
   pumpTargetMs = 0;
   pumpStatus = manualOff ? "off" : "ready";
+  recoverLcd();
   Serial.printf("[PUMP] OFF (status=%s)\n", pumpStatus.c_str());
 }
 
@@ -407,8 +421,9 @@ void setup() {
   pinMode(PIN_RELAY, OUTPUT);
   setRelayState(false); // Pastikan pompa mati saat awal menyala
 
-  // Inisialisasi LCD 16x2 I2C (D21 = SDA, D22 = SCL)
+  // Inisialisasi LCD 16x2 I2C (D21 = SDA, D22 = SCL) dengan clock 50 kHz tahan noise
   Wire.begin(PIN_SDA, PIN_SCL);
+  Wire.setClock(50000);
   lcd.init();
   lcd.backlight();
   lcdPrintLine(0, "Kebunku IoT");
@@ -494,7 +509,14 @@ void loop() {
     fetchOpenMeteoRainChance();
   }
 
-  // 4. Refresh tampilan LCD 16x2
+  // 4. Auto-recovery LCD berkala tiap 60 detik (jaga-jaga dari noise EMI)
+  if (now - lastLcdReinitMs >= LCD_REINIT_INTERVAL_MS) {
+    lastLcdReinitMs = now;
+    recoverLcd();
+    updateLcdDisplay();
+  }
+
+  // 5. Refresh tampilan LCD 16x2
   unsigned long lcdInterval = (pumpStatus == "watering") ? 1000UL : LCD_INTERVAL_MS;
   if (now - lastLcdRefreshMs >= lcdInterval) {
     lastLcdRefreshMs = now;
