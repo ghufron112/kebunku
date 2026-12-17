@@ -1,28 +1,23 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { ArrowRight, Loader2, Play, Sliders, Square } from 'lucide-react';
 import { IrrigationMode, PumpStatus } from '../../types/irrigation';
-import { clampIrrigationDuration } from '../../utils/formatters';
 
 interface QuickControlCardProps {
   mode: IrrigationMode;
   pumpStatus: PumpStatus | null;
   fuzzyDuration: number;
-  maxDuration: number;
   autoPostponed: boolean;
   disabled?: boolean;
   busy?: boolean;
   onModeChange: (mode: IrrigationMode) => void;
-  onStartPump: (seconds: number) => void;
+  onStartPump: (seconds?: number) => void;
   onStopPump: () => void;
 }
-
-const DURATION_PRESETS = [10, 20, 30, 60];
 
 export const QuickControlCard: React.FC<QuickControlCardProps> = ({
   mode,
   pumpStatus,
   fuzzyDuration,
-  maxDuration,
   autoPostponed,
   disabled = false,
   busy = false,
@@ -30,9 +25,7 @@ export const QuickControlCard: React.FC<QuickControlCardProps> = ({
   onStartPump,
   onStopPump,
 }) => {
-  const [selectedDuration, setSelectedDuration] = useState<number>(20);
   const isWatering = pumpStatus === 'watering';
-  const safeSelected = clampIrrigationDuration(selectedDuration, maxDuration);
 
   return (
     <div className="bg-white/95 dark:bg-slate-900/90 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-card p-5 sm:p-6 flex flex-col justify-between">
@@ -99,31 +92,11 @@ export const QuickControlCard: React.FC<QuickControlCardProps> = ({
             )}
           </div>
         ) : (
-          <div className="mt-4 space-y-3">
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Pilih durasi penyiraman manual (maks. {maxDuration} detik):
+          <div className="mt-4 space-y-2">
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              Kontrol pompa secara manual sesuai kebutuhan. Pompa akan tetap menyala hingga Anda
+              menekan tombol <strong>Matikan Pompa</strong>.
             </p>
-            <div className="grid grid-cols-4 gap-2">
-              {DURATION_PRESETS.map((sec) => {
-                const overLimit = sec > maxDuration;
-                const active = selectedDuration === sec;
-                return (
-                  <button
-                    key={sec}
-                    type="button"
-                    disabled={disabled || isWatering || overLimit}
-                    onClick={() => setSelectedDuration(sec)}
-                    className={`py-2 rounded-xl text-xs font-semibold border transition-all ${
-                      active
-                        ? 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-500 text-emerald-700 dark:text-emerald-300 shadow-sm'
-                        : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-emerald-300 dark:hover:border-emerald-700'
-                    } disabled:opacity-40 disabled:cursor-not-allowed`}
-                  >
-                    {sec} dtk
-                  </button>
-                );
-              })}
-            </div>
           </div>
         )}
       </div>
@@ -133,8 +106,8 @@ export const QuickControlCard: React.FC<QuickControlCardProps> = ({
           <>
             <button
               type="button"
-              disabled={disabled || busy || isWatering || safeSelected <= 0}
-              onClick={() => onStartPump(safeSelected)}
+              disabled={disabled || busy || isWatering}
+              onClick={() => onStartPump()}
               className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white text-xs sm:text-sm font-semibold shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {busy ? (

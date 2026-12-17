@@ -481,13 +481,13 @@ export function useKebunkuSystem() {
     settings.mode,
   ]);
 
-  // Safety 1-second pump countdown timer + auto shutoff at 0
+  // Safety 1-second pump countdown timer + auto shutoff at 0 (hanya jika ada durasi / mode Auto)
   useEffect(() => {
-    if (!sensor || sensor.pumpStatus !== 'watering') return;
+    if (!sensor || sensor.pumpStatus !== 'watering' || sensor.pumpRemainingSeconds <= 0) return;
 
     const timer = window.setInterval(() => {
       setSensor((prev) => {
-        if (!prev || prev.pumpStatus !== 'watering') return prev;
+        if (!prev || prev.pumpStatus !== 'watering' || prev.pumpRemainingSeconds <= 0) return prev;
         const nextRemaining = Math.max(0, prev.pumpRemainingSeconds - 1);
 
         if (nextRemaining === 0) {
@@ -570,11 +570,16 @@ export function useKebunkuSystem() {
   );
 
   const startPump = useCallback(
-    async (requestedSeconds: number) => {
+    async (requestedSeconds?: number) => {
       if (commandBusy) return;
       setActionMessage(null);
-      const safeDuration = clampIrrigationDuration(requestedSeconds, settings.maxDuration);
-      if (safeDuration <= 0) {
+
+      const isManualUnlimited = settings.mode === 'manual';
+      const safeDuration = isManualUnlimited
+        ? 0
+        : clampIrrigationDuration(requestedSeconds ?? 0, settings.maxDuration);
+
+      if (!isManualUnlimited && safeDuration <= 0) {
         setActionMessage('Durasi penyiraman tidak valid.');
         return;
       }
@@ -630,7 +635,11 @@ export function useKebunkuSystem() {
               }
             : prev
         );
-        setActionMessage(`Pompa menyiram selama ${safeDuration} detik (maks. 60 detik).`);
+        setActionMessage(
+          isManualUnlimited
+            ? 'Pompa dinyalakan (Mode Manual — tekan Matikan Pompa untuk berhenti).'
+            : `Pompa menyiram selama ${safeDuration} detik (maks. 60 detik).`
+        );
       } catch (err) {
         pendingOverrideRef.current = null;
         setActionMessage(
@@ -668,13 +677,16 @@ export function useKebunkuSystem() {
 
       const run = activeRunRef.current;
       if (run && sensor && sensor.pumpStatus === 'watering') {
-        const elapsed = Math.max(1, run.plannedDuration - sensor.pumpRemainingSeconds);
+        const elapsed =
+          run.plannedDuration > 0
+            ? Math.max(1, run.plannedDuration - sensor.pumpRemainingSeconds)
+            : Math.max(1, Math.round((Date.now() - run.startedAtMs) / 1000));
         recordHistoryEntry(
           elapsed,
           run.mode,
           run.soilMoisture,
           run.rainChance,
-          'Dihentikan'
+          run.plannedDuration === 0 ? 'Selesai' : 'Dihentikan'
         );
         activeRunRef.current = null;
       }

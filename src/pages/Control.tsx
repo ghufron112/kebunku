@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
   ArrowRight,
   CloudRain,
@@ -23,7 +23,6 @@ import {
   WeatherState,
 } from '../types/irrigation';
 import {
-  clampIrrigationDuration,
   getRainCategory,
   getSoilCategory,
 } from '../utils/formatters';
@@ -47,13 +46,11 @@ interface ControlProps {
   commandBusy: boolean;
   onDismissMessage: () => void;
   onModeChange: (mode: IrrigationMode) => void;
-  onStartPump: (seconds: number) => void;
+  onStartPump: (seconds?: number) => void;
   onStopPump: () => void;
   onRefreshEsp32: () => void;
   onNavigate: (page: PageRoute) => void;
 }
-
-const MANUAL_DURATIONS = [10, 20, 30, 60];
 
 export const Control: React.FC<ControlProps> = ({
   settings,
@@ -73,7 +70,6 @@ export const Control: React.FC<ControlProps> = ({
   onRefreshEsp32,
   onNavigate,
 }) => {
-  const [selectedDuration, setSelectedDuration] = useState<number>(20);
   const isOffline = !settings.demoMode && !esp32Connection.connected;
   const isWatering = sensor?.pumpStatus === 'watering';
 
@@ -83,8 +79,6 @@ export const Control: React.FC<ControlProps> = ({
     soilValue !== null && rainChanceValue !== null
       ? findMatchingFuzzyRule(soilValue, rainChanceValue)
       : null;
-
-  const safeManualDuration = clampIrrigationDuration(selectedDuration, settings.maxDuration);
 
   const pumpLabel = isOffline
     ? 'Mati'
@@ -305,7 +299,9 @@ export const Control: React.FC<ControlProps> = ({
                 </div>
                 {isWatering && sensor && (
                   <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-sky-100 dark:bg-sky-950/70 text-sky-800 dark:text-sky-200">
-                    {sensor.pumpRemainingSeconds} detik tersisa
+                    {sensor.pumpRemainingSeconds > 0
+                      ? `${sensor.pumpRemainingSeconds} detik tersisa`
+                      : 'Aktif (Manual)'}
                   </span>
                 )}
               </div>
@@ -326,7 +322,7 @@ export const Control: React.FC<ControlProps> = ({
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                   {settings.mode === 'auto'
                     ? 'ESP32 memproses Kelembapan Tanah + Peluang Hujan dengan Fuzzy Mamdani secara otomatis.'
-                    : 'Pilih durasi penyiraman manual. Pompa akan otomatis OFF saat timer berakhir.'}
+                    : 'Nyalakan dan matikan pompa sesuka Anda tanpa batas waktu.'}
                 </p>
 
                 {settings.mode === 'auto' ? (
@@ -354,31 +350,9 @@ export const Control: React.FC<ControlProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <div className="mt-5 space-y-3">
-                    <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                      Pilihan Durasi Penyiraman
-                    </label>
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-                      {MANUAL_DURATIONS.map((sec) => {
-                        const overLimit = sec > settings.maxDuration;
-                        const active = selectedDuration === sec;
-                        return (
-                          <button
-                            key={sec}
-                            type="button"
-                            disabled={isOffline || isWatering || overLimit}
-                            onClick={() => setSelectedDuration(sec)}
-                            className={`py-2.5 px-3 rounded-xl text-xs font-semibold border transition-all ${
-                              active
-                                ? 'bg-emerald-50 dark:bg-emerald-950/70 border-emerald-500 text-emerald-700 dark:text-emerald-300 shadow-sm'
-                                : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-emerald-300 dark:hover:border-emerald-700'
-                            } disabled:opacity-40 disabled:cursor-not-allowed`}
-                          >
-                            {sec} detik
-                          </button>
-                        );
-                      })}
-                    </div>
+                  <div className="mt-5 p-4 rounded-xl bg-sky-50/60 dark:bg-sky-950/30 border border-sky-100 dark:border-sky-900/50 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Pompa akan tetap menyala selama Anda inginkan hingga Anda menekan tombol{' '}
+                    <strong className="text-slate-900 dark:text-white">Matikan Pompa</strong>.
                   </div>
                 )}
               </div>
@@ -388,8 +362,8 @@ export const Control: React.FC<ControlProps> = ({
                   <div className="flex flex-col sm:flex-row gap-2.5">
                     <button
                       type="button"
-                      disabled={isOffline || commandBusy || isWatering || safeManualDuration <= 0}
-                      onClick={() => onStartPump(safeManualDuration)}
+                      disabled={isOffline || commandBusy || isWatering}
+                      onClick={() => onStartPump()}
                       className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white text-sm font-semibold shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {commandBusy ? (

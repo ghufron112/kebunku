@@ -160,8 +160,11 @@ export const firebaseService = {
     const cleanUrl = normalizeFirebaseUrl(dbUrl);
     if (!cleanUrl) throw new Error('URL Firebase belum diisi');
 
+    // durationSeconds = 0 saat action='on' berarti mode Manual bebas (tanpa batas waktu)
     const safeDuration =
-      action === 'on' ? clampIrrigationDuration(durationSeconds, maxDuration) : 0;
+      action === 'on' && durationSeconds > 0
+        ? clampIrrigationDuration(durationSeconds, maxDuration)
+        : 0;
 
     const response = await fetchWithTimeout(`${cleanUrl}/kebunku/command.json`, {
       method: 'PATCH',

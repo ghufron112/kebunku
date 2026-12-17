@@ -34,7 +34,10 @@ export const PumpStatusCard: React.FC<PumpStatusCardProps> = ({
       dot: 'bg-sky-500 ring-4 ring-sky-100 dark:ring-sky-950 animate-pulse',
       label: 'Menyiram',
       textColor: 'text-sky-700 dark:text-sky-300',
-      subtext: `${remainingSeconds} detik tersisa`,
+      subtext:
+        remainingSeconds > 0
+          ? `${remainingSeconds} detik tersisa`
+          : 'Menyiram bebas (Mode Manual)',
     },
     off: {
       cardBg: 'bg-white dark:bg-slate-900 border-slate-100 dark:border-slate-800',

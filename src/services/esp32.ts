@@ -167,8 +167,11 @@ export const esp32Service = {
     baseUrl: string = getStoredEsp32BaseUrl()
   ): Promise<void> {
     const cleanUrl = normalizeBaseUrl(baseUrl);
+    // durationSeconds = 0 saat action='on' berarti mode Manual bebas (tanpa batas waktu)
     const safeDuration =
-      action === 'on' ? clampIrrigationDuration(durationSeconds, maxDuration) : 0;
+      action === 'on' && durationSeconds > 0
+        ? clampIrrigationDuration(durationSeconds, maxDuration)
+        : 0;
 
     const response = await fetchWithTimeout(`${cleanUrl}/api/pump`, {
       method: 'POST',

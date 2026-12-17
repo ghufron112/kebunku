@@ -38,7 +38,7 @@ interface DashboardProps {
   onDismissMessage: () => void;
   onChartRangeChange: (range: ChartRange) => void;
   onModeChange: (mode: IrrigationMode) => void;
-  onStartPump: (seconds: number) => void;
+  onStartPump: (seconds?: number) => void;
   onStopPump: () => void;
   onRefreshEsp32: () => void;
   onRefreshWeather: () => void;
@@ -216,7 +216,6 @@ export const Dashboard: React.FC<DashboardProps> = ({
             mode={settings.mode}
             pumpStatus={sensor?.pumpStatus ?? null}
             fuzzyDuration={sensor?.fuzzyDuration ?? 0}
-            maxDuration={settings.maxDuration}
             autoPostponed={autoPostponed}
             disabled={isHardwareOffline}
             busy={commandBusy}
