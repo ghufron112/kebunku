@@ -2,6 +2,8 @@ export type PageRoute = 'dashboard' | 'control' | 'history' | 'settings';
 
 export type ThemeMode = 'light' | 'dark';
 
+export type ConnectionMode = 'cloud' | 'local';
+
 export type IrrigationMode = 'auto' | 'manual';
 
 export type PumpStatus = 'ready' | 'watering' | 'off';
@@ -61,6 +63,8 @@ export interface ChartPoint {
 }
 
 export interface SystemSettings {
+  connectionMode: ConnectionMode;
+  firebaseDbUrl: string;
   esp32BaseUrl: string;
   mode: IrrigationMode;
   maxDuration: number; // capped at 60

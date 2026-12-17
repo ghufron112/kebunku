@@ -126,7 +126,11 @@ export const Dashboard: React.FC<DashboardProps> = ({
       {/* Status & Feedback Banners */}
       {isHardwareOffline && !sensorLoading && (
         <Esp32OfflineBanner
-          esp32Url={settings.esp32BaseUrl}
+          esp32Url={
+            settings.connectionMode === 'cloud'
+              ? settings.firebaseDbUrl || 'Cloud Firebase (belum diisi)'
+              : settings.esp32BaseUrl
+          }
           errorMessage={sensorError}
           onRetry={onRefreshEsp32}
           onOpenSettings={() => onNavigate('settings')}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChartPoint,
   ChartRange,
+  ConnectionMode,
   Esp32ConnectionState,
   HistoryRecord,
   IrrigationMode,
@@ -11,6 +12,11 @@ import {
   WeatherState,
 } from '../types/irrigation';
 import { DEFAULT_ESP32_BASE_URL, esp32Service, normalizeBaseUrl } from '../services/esp32';
+import {
+  DEFAULT_FIREBASE_DB_URL,
+  firebaseService,
+  normalizeFirebaseUrl,
+} from '../services/firebase';
 import { fetchOpenMeteoWeather } from '../services/weather';
 import {
   appendIrrigationHistory,
@@ -31,8 +37,18 @@ import {
 } from '../utils/formatters';
 
 const SETTINGS_STORAGE_KEY = 'kebunku_settings_v1';
+const CLOUD_HEARTBEAT_TIMEOUT_MS = 22_000;
+
+function detectDefaultConnectionMode(): ConnectionMode {
+  if (typeof window !== 'undefined' && window.location.protocol === 'https:') {
+    return 'cloud';
+  }
+  return 'local';
+}
 
 const DEFAULT_SETTINGS: SystemSettings = {
+  connectionMode: detectDefaultConnectionMode(),
+  firebaseDbUrl: DEFAULT_FIREBASE_DB_URL,
   esp32BaseUrl: DEFAULT_ESP32_BASE_URL,
   mode: 'auto',
   maxDuration: MAX_PUMP_SECONDS,
@@ -70,6 +86,10 @@ function loadSettings(): SystemSettings {
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      connectionMode: parsed.connectionMode ?? DEFAULT_SETTINGS.connectionMode,
+      firebaseDbUrl: normalizeFirebaseUrl(
+        parsed.firebaseDbUrl ?? DEFAULT_SETTINGS.firebaseDbUrl
+      ),
       esp32BaseUrl: migratedFromOldDefault ? DEFAULT_SETTINGS.esp32BaseUrl : storedUrl,
       demoMode: migratedFromOldDefault ? false : (parsed.demoMode ?? DEFAULT_SETTINGS.demoMode),
       maxDuration: clampIrrigationDuration(
@@ -162,9 +182,9 @@ export function useKebunkuSystem() {
     }
   }, [settings.theme]);
 
-  // Tracks active pump run (from UI click OR autonomous ESP32 watering)
   const activeRunRef = useRef<ActivePumpRun | null>(null);
   const lastEsp32PumpStatusRef = useRef<PumpStatus | null>(null);
+  const cloudHeartbeatRef = useRef<{ value: number; changedAtMs: number } | null>(null);
 
   const persistSettings = useCallback((next: SystemSettings) => {
     setSettings(next);
@@ -199,7 +219,6 @@ export function useKebunkuSystem() {
     []
   );
 
-  // Weather loader: uses Open-Meteo whenever live weather is active; never fakes data on error
   const refreshWeather = useCallback(async () => {
     if (settings.demoMode && !settings.useLiveWeatherInDemo) {
       setWeather({
@@ -241,13 +260,11 @@ export function useKebunkuSystem() {
     return undefined;
   }, [refreshWeather, settings.demoMode, settings.useLiveWeatherInDemo]);
 
-  // Helper to sync ESP32 snapshot with mode, autonomous pump history, and real-time chart storage
   const applyEsp32Snapshot = useCallback(
     (snapshot: SensorSnapshot) => {
       setSensor(snapshot);
       setSensorError(null);
 
-      // 1. Sync mode from ESP32 if changed externally (e.g. hardware button or another client)
       setSettings((prev) => {
         if (prev.mode === snapshot.mode && prev.maxDuration === snapshot.maxDuration) {
           return prev;
@@ -265,7 +282,6 @@ export function useKebunkuSystem() {
         return synced;
       });
 
-      // 2. Detect autonomous ESP32 pump transitions (watering -> ready/off) and record to History
       const prevStatus = lastEsp32PumpStatusRef.current;
       if (snapshot.pumpStatus === 'watering' && !activeRunRef.current) {
         activeRunRef.current = {
@@ -300,7 +316,6 @@ export function useKebunkuSystem() {
       }
       lastEsp32PumpStatusRef.current = snapshot.pumpStatus;
 
-      // 3. Persist real-time telemetry sample for live charts
       if (snapshot.isValidData) {
         const rainForChart = weather.data?.rainChance ?? snapshot.rainChance;
         setTelemetrySamples(appendTelemetrySample(snapshot.soilMoisture, rainForChart));
@@ -309,7 +324,6 @@ export function useKebunkuSystem() {
     [recordHistoryEntry, weather.data?.rainChance]
   );
 
-  // ESP32 status fetcher (only when Demo Mode is OFF)
   const refreshEsp32 = useCallback(
     async (showLoader = false) => {
       if (settings.demoMode) {
@@ -327,14 +341,44 @@ export function useKebunkuSystem() {
       setEsp32Connection((prev) => ({ ...prev, checking: true, error: null }));
 
       try {
-        const snapshot = await esp32Service.getStatus(settings.esp32BaseUrl);
-        applyEsp32Snapshot(snapshot);
-        setEsp32Connection({
-          connected: true,
-          checking: false,
-          error: null,
-          lastChecked: new Date().toISOString(),
-        });
+        if (settings.connectionMode === 'cloud') {
+          const { snapshot, heartbeat } = await firebaseService.getStatus(settings.firebaseDbUrl);
+          const now = Date.now();
+          const prevHb = cloudHeartbeatRef.current;
+          if (!prevHb || prevHb.value !== heartbeat) {
+            cloudHeartbeatRef.current = { value: heartbeat, changedAtMs: now };
+          }
+          const isStale =
+            cloudHeartbeatRef.current !== null &&
+            now - cloudHeartbeatRef.current.changedAtMs > CLOUD_HEARTBEAT_TIMEOUT_MS;
+
+          if (isStale) {
+            setSensorError('ESP32 tidak mengirim pembaruan terbaru ke Firebase');
+            setEsp32Connection({
+              connected: false,
+              checking: false,
+              error: 'ESP32 tidak mengirim pembaruan terbaru ke Firebase',
+              lastChecked: new Date().toISOString(),
+            });
+          } else {
+            applyEsp32Snapshot(snapshot);
+            setEsp32Connection({
+              connected: true,
+              checking: false,
+              error: null,
+              lastChecked: new Date().toISOString(),
+            });
+          }
+        } else {
+          const snapshot = await esp32Service.getStatus(settings.esp32BaseUrl);
+          applyEsp32Snapshot(snapshot);
+          setEsp32Connection({
+            connected: true,
+            checking: false,
+            error: null,
+            lastChecked: new Date().toISOString(),
+          });
+        }
       } catch (err) {
         const message =
           err instanceof Error ? err.message : 'ESP32 tidak dapat dijangkau';
@@ -349,12 +393,21 @@ export function useKebunkuSystem() {
         setSensorLoading(false);
       }
     },
-    [applyEsp32Snapshot, settings.demoMode, settings.esp32BaseUrl, settings.maxDuration, settings.mode]
+    [
+      applyEsp32Snapshot,
+      settings.connectionMode,
+      settings.demoMode,
+      settings.esp32BaseUrl,
+      settings.firebaseDbUrl,
+      settings.maxDuration,
+      settings.mode,
+    ]
   );
 
   useEffect(() => {
     if (settings.demoMode) {
       lastEsp32PumpStatusRef.current = null;
+      cloudHeartbeatRef.current = null;
       setSensor((prev) =>
         prev
           ? { ...prev, mode: settings.mode, maxDuration: settings.maxDuration }
@@ -366,12 +419,20 @@ export function useKebunkuSystem() {
       return;
     }
 
+    cloudHeartbeatRef.current = null;
     void refreshEsp32(true);
+    const pollMs = settings.connectionMode === 'cloud' ? 2500 : 4000;
     const intervalId = window.setInterval(() => {
       void refreshEsp32(false);
-    }, 5000);
+    }, pollMs);
     return () => window.clearInterval(intervalId);
-  }, [refreshEsp32, settings.demoMode, settings.maxDuration, settings.mode]);
+  }, [
+    refreshEsp32,
+    settings.connectionMode,
+    settings.demoMode,
+    settings.maxDuration,
+    settings.mode,
+  ]);
 
   // Safety 1-second pump countdown timer + auto shutoff at 0
   useEffect(() => {
@@ -414,7 +475,6 @@ export function useKebunkuSystem() {
     return () => window.clearInterval(timer);
   }, [sensor?.pumpStatus, recordHistoryEntry]);
 
-  // Effective rain chance & validity check (prioritizing Open-Meteo when active)
   const effectiveRainChance = useMemo(() => {
     if (!settings.demoMode || settings.useLiveWeatherInDemo) {
       return weather.data ? weather.data.rainChance : null;
@@ -430,13 +490,16 @@ export function useKebunkuSystem() {
     return false;
   }, [settings.mode, settings.demoMode, esp32Connection.connected, sensor, effectiveRainChance]);
 
-  // Actions
   const changeMode = useCallback(
     async (nextMode: IrrigationMode) => {
       setActionMessage(null);
       if (!settings.demoMode) {
         try {
-          await esp32Service.setMode(nextMode, settings.esp32BaseUrl);
+          if (settings.connectionMode === 'cloud') {
+            await firebaseService.setMode(nextMode, settings.firebaseDbUrl);
+          } else {
+            await esp32Service.setMode(nextMode, settings.esp32BaseUrl);
+          }
         } catch (err) {
           setActionMessage(
             err instanceof Error ? err.message : 'Gagal mengubah mode pada ESP32'
@@ -467,12 +530,21 @@ export function useKebunkuSystem() {
 
       if (!settings.demoMode) {
         try {
-          await esp32Service.controlPump(
-            'on',
-            safeDuration,
-            settings.maxDuration,
-            settings.esp32BaseUrl
-          );
+          if (settings.connectionMode === 'cloud') {
+            await firebaseService.controlPump(
+              'on',
+              safeDuration,
+              settings.maxDuration,
+              settings.firebaseDbUrl
+            );
+          } else {
+            await esp32Service.controlPump(
+              'on',
+              safeDuration,
+              settings.maxDuration,
+              settings.esp32BaseUrl
+            );
+          }
         } catch (err) {
           setActionMessage(
             err instanceof Error ? err.message : 'Gagal menyalakan pompa pada ESP32'
@@ -511,7 +583,16 @@ export function useKebunkuSystem() {
     setActionMessage(null);
     if (!settings.demoMode) {
       try {
-        await esp32Service.controlPump('off', 0, settings.maxDuration, settings.esp32BaseUrl);
+        if (settings.connectionMode === 'cloud') {
+          await firebaseService.controlPump(
+            'off',
+            0,
+            settings.maxDuration,
+            settings.firebaseDbUrl
+          );
+        } else {
+          await esp32Service.controlPump('off', 0, settings.maxDuration, settings.esp32BaseUrl);
+        }
       } catch (err) {
         setActionMessage(
           err instanceof Error ? err.message : 'Gagal mematikan pompa pada ESP32'
@@ -552,6 +633,7 @@ export function useKebunkuSystem() {
       const next: SystemSettings = {
         ...settings,
         ...partial,
+        firebaseDbUrl: normalizeFirebaseUrl(partial.firebaseDbUrl ?? settings.firebaseDbUrl),
         esp32BaseUrl: normalizeBaseUrl(partial.esp32BaseUrl ?? settings.esp32BaseUrl),
         maxDuration: clampIrrigationDuration(
           partial.maxDuration ?? settings.maxDuration,
@@ -564,14 +646,21 @@ export function useKebunkuSystem() {
         setSensor(createDemoSnapshot(next.mode, next.maxDuration));
         setSensorError(null);
         setSensorLoading(false);
-      } else if (partial.demoMode === false) {
-        setSensor(null);
-        setSensorLoading(true);
+      } else if (partial.demoMode === false || partial.connectionMode !== undefined) {
+        cloudHeartbeatRef.current = null;
+        if (!next.demoMode) {
+          setSensor(null);
+          setSensorLoading(true);
+        }
       }
 
       if (!next.demoMode && partial.maxDuration !== undefined) {
         try {
-          await esp32Service.updateMaxDuration(next.maxDuration, next.esp32BaseUrl);
+          if (next.connectionMode === 'cloud') {
+            await firebaseService.updateMaxDuration(next.maxDuration, next.firebaseDbUrl);
+          } else {
+            await esp32Service.updateMaxDuration(next.maxDuration, next.esp32BaseUrl);
+          }
         } catch {
           // non-blocking if ESP32 is currently offline
         }
@@ -581,11 +670,31 @@ export function useKebunkuSystem() {
   );
 
   const testEsp32Connection = useCallback(
-    async (urlOverride?: string) => {
-      const targetUrl = normalizeBaseUrl(urlOverride ?? settings.esp32BaseUrl);
+    async (override?: { mode?: ConnectionMode; esp32Url?: string; firebaseUrl?: string }) => {
+      const targetMode = override?.mode ?? settings.connectionMode;
+      const targetEsp32Url = normalizeBaseUrl(override?.esp32Url ?? settings.esp32BaseUrl);
+      const targetFirebaseUrl = normalizeFirebaseUrl(
+        override?.firebaseUrl ?? settings.firebaseDbUrl
+      );
+
       setEsp32Connection((prev) => ({ ...prev, checking: true, error: null }));
       try {
-        const snapshot = await esp32Service.testConnection(targetUrl);
+        if (targetMode === 'cloud') {
+          const { snapshot, heartbeat } = await firebaseService.getStatus(targetFirebaseUrl);
+          cloudHeartbeatRef.current = { value: heartbeat, changedAtMs: Date.now() };
+          setEsp32Connection({
+            connected: true,
+            checking: false,
+            error: null,
+            lastChecked: new Date().toISOString(),
+          });
+          if (!settings.demoMode) {
+            applyEsp32Snapshot(snapshot);
+          }
+          return true;
+        }
+
+        const snapshot = await esp32Service.testConnection(targetEsp32Url);
         setEsp32Connection({
           connected: true,
           checking: false,
@@ -608,7 +717,13 @@ export function useKebunkuSystem() {
         return false;
       }
     },
-    [applyEsp32Snapshot, settings.demoMode, settings.esp32BaseUrl]
+    [
+      applyEsp32Snapshot,
+      settings.connectionMode,
+      settings.demoMode,
+      settings.esp32BaseUrl,
+      settings.firebaseDbUrl,
+    ]
   );
 
   const clearHistory = useCallback(() => {
@@ -617,7 +732,6 @@ export function useKebunkuSystem() {
   }, []);
 
   const chartData = useMemo<ChartPoint[]>(() => {
-    // In Live ESP32 mode, prioritize real stored telemetry samples
     if (!settings.demoMode) {
       const livePoints = buildChartPointsFromSamples(telemetrySamples, chartRange);
       if (livePoints.length > 0) {
@@ -637,7 +751,6 @@ export function useKebunkuSystem() {
       return [];
     }
 
-    // In Demo Mode, show representative demo series with latest live point synced
     const base = DEMO_CHART_SERIES[chartRange].map((pt) => ({ ...pt }));
     if (sensor && base.length > 0) {
       const last = base[base.length - 1];

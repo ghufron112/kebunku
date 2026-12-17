@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   CheckCircle2,
+  Cloud,
   Cpu,
   Globe,
   Loader2,
@@ -12,6 +13,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import {
+  ConnectionMode,
   Esp32ConnectionState,
   IrrigationMode,
   SystemSettings,
@@ -23,7 +25,11 @@ interface SettingsProps {
   esp32Connection: Esp32ConnectionState;
   onUpdateSettings: (partial: Partial<SystemSettings>) => Promise<void>;
   onModeChange: (mode: IrrigationMode) => Promise<void>;
-  onTestConnection: (urlOverride?: string) => Promise<boolean>;
+  onTestConnection: (override?: {
+    mode?: ConnectionMode;
+    esp32Url?: string;
+    firebaseUrl?: string;
+  }) => Promise<boolean>;
   onRefreshWeather: () => void;
 }
 
@@ -35,6 +41,8 @@ export const Settings: React.FC<SettingsProps> = ({
   onTestConnection,
   onRefreshWeather,
 }) => {
+  const [connMode, setConnMode] = useState<ConnectionMode>(settings.connectionMode);
+  const [firebaseInput, setFirebaseInput] = useState(settings.firebaseDbUrl);
   const [urlInput, setUrlInput] = useState(settings.esp32BaseUrl);
   const [maxDurationInput, setMaxDurationInput] = useState(settings.maxDuration);
   const [latInput, setLatInput] = useState(String(settings.latitude));
@@ -47,6 +55,8 @@ export const Settings: React.FC<SettingsProps> = ({
     const parsedLat = Number(latInput);
     const parsedLon = Number(lonInput);
     await onUpdateSettings({
+      connectionMode: connMode,
+      firebaseDbUrl: firebaseInput,
       esp32BaseUrl: urlInput,
       maxDuration: clampIrrigationDuration(maxDurationInput, MAX_PUMP_SECONDS),
       latitude: Number.isFinite(parsedLat) ? parsedLat : settings.latitude,
@@ -58,11 +68,24 @@ export const Settings: React.FC<SettingsProps> = ({
 
   const handleTryConnect = async () => {
     setTestResult('idle');
-    await onUpdateSettings({ esp32BaseUrl: urlInput });
-    const ok = await onTestConnection(urlInput);
+    await onUpdateSettings({
+      connectionMode: connMode,
+      firebaseDbUrl: firebaseInput,
+      esp32BaseUrl: urlInput,
+    });
+    const ok = await onTestConnection({
+      mode: connMode,
+      esp32Url: urlInput,
+      firebaseUrl: firebaseInput,
+    });
     setTestResult(ok ? 'success' : 'failed');
     if (ok && settings.demoMode) {
-      await onUpdateSettings({ esp32BaseUrl: urlInput, demoMode: false });
+      await onUpdateSettings({
+        connectionMode: connMode,
+        firebaseDbUrl: firebaseInput,
+        esp32BaseUrl: urlInput,
+        demoMode: false,
+      });
     }
   };
 
@@ -73,7 +96,8 @@ export const Settings: React.FC<SettingsProps> = ({
           Pengaturan Sistem
         </h2>
         <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-          Konfigurasi koneksi ESP32, batas keamanan pompa, tema tampilan, dan Demo Mode.
+          Konfigurasi koneksi ESP32 (Cloud Firebase untuk HP/Vercel atau HTTP Lokal), keamanan
+          pompa, dan tema tampilan.
         </p>
       </div>
 
@@ -93,14 +117,18 @@ export const Settings: React.FC<SettingsProps> = ({
               {settings.demoMode ? (
                 <Cpu className="w-5 h-5" />
               ) : esp32Connection.connected ? (
-                <Wifi className="w-5 h-5" />
+                connMode === 'cloud' ? (
+                  <Cloud className="w-5 h-5" />
+                ) : (
+                  <Wifi className="w-5 h-5" />
+                )
               ) : (
                 <WifiOff className="w-5 h-5" />
               )}
             </div>
             <div>
               <div className="text-xs font-semibold text-slate-400 dark:text-slate-500 uppercase tracking-wider">
-                Status Koneksi ESP32
+                Status Koneksi ESP32 ({connMode === 'cloud' ? 'Cloud Firebase' : 'HTTP Lokal'})
               </div>
               <div className="flex items-center gap-2 mt-1">
                 {settings.demoMode ? (
@@ -128,12 +156,13 @@ export const Settings: React.FC<SettingsProps> = ({
               </div>
               {testResult === 'success' && (
                 <p className="text-xs text-emerald-600 dark:text-emerald-400 font-medium mt-1">
-                  Berhasil terhubung ke ESP32. Mode Live ESP32 aktif.
+                  Berhasil terhubung ke ESP32. Mode Live aktif.
                 </p>
               )}
               {testResult === 'failed' && (
                 <p className="text-xs text-rose-600 dark:text-rose-400 font-medium mt-1">
-                  ESP32 tidak merespons di {urlInput}.
+                  {esp32Connection.error ||
+                    `Tidak merespons di ${connMode === 'cloud' ? firebaseInput || '(URL Firebase kosong)' : urlInput}.`}
                 </p>
               )}
             </div>
@@ -147,6 +176,8 @@ export const Settings: React.FC<SettingsProps> = ({
           >
             {esp32Connection.checking ? (
               <Loader2 className="w-4 h-4 animate-spin" />
+            ) : connMode === 'cloud' ? (
+              <Cloud className="w-4 h-4" />
             ) : (
               <Wifi className="w-4 h-4" />
             )}
@@ -160,6 +191,92 @@ export const Settings: React.FC<SettingsProps> = ({
         onSubmit={handleSave}
         className="bg-white/95 dark:bg-slate-900/90 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-card p-6 space-y-6"
       >
+        {/* Connection Mode Selector (Cloud Firebase vs Local HTTP) */}
+        <div className="space-y-3 pb-5 border-b border-slate-100 dark:border-slate-800">
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              Jalur Koneksi ESP32
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Pilih <strong>Cloud Firebase</strong> agar bisa dibuka dan dikontrol dari HP via
+              Vercel (HTTPS) dari mana saja, atau <strong>HTTP Lokal</strong> saat pakai localhost.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800">
+            <button
+              type="button"
+              onClick={() => setConnMode('cloud')}
+              className={`inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
+                connMode === 'cloud'
+                  ? 'bg-gradient-to-r from-emerald-500 to-teal-500 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              <Cloud className="w-4 h-4" />
+              Cloud Firebase (Vercel & HP)
+            </button>
+            <button
+              type="button"
+              onClick={() => setConnMode('local')}
+              className={`inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs sm:text-sm font-semibold transition-all ${
+                connMode === 'local'
+                  ? 'bg-gradient-to-r from-sky-500 to-blue-500 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+              }`}
+            >
+              <Wifi className="w-4 h-4" />
+              HTTP Lokal (Wi-Fi)
+            </button>
+          </div>
+
+          {connMode === 'cloud' ? (
+            <div className="space-y-2 pt-2">
+              <label
+                htmlFor="firebase-url"
+                className="block text-sm font-semibold text-slate-800 dark:text-slate-200"
+              >
+                URL Firebase Realtime Database
+              </label>
+              <input
+                id="firebase-url"
+                type="url"
+                value={firebaseInput}
+                onChange={(e) => setFirebaseInput(e.target.value)}
+                placeholder="https://kebunku-iot-default-rtdb.asia-southeast1.firebasedatabase.app"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-sm text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/25 focus:border-emerald-500"
+              />
+              <p className="text-xs text-slate-400 dark:text-slate-500">
+                Salin URL Realtime Database dari Firebase Console (pastikan sama dengan{' '}
+                <code className="font-mono">FIREBASE_DB_URL</code> di kode ESP32).
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-2 pt-2">
+              <label
+                htmlFor="esp32-url"
+                className="block text-sm font-semibold text-slate-800 dark:text-slate-200"
+              >
+                URL ESP32 (
+                <code className="text-xs font-mono text-slate-500 dark:text-slate-400">
+                  ESP32_BASE_URL
+                </code>
+                )
+              </label>
+              <input
+                id="esp32-url"
+                type="url"
+                value={urlInput}
+                onChange={(e) => setUrlInput(e.target.value)}
+                placeholder="http://192.168.43.225"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-sm text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/25 focus:border-emerald-500"
+              />
+              <p className="text-xs text-slate-400 dark:text-slate-500">
+                Alamat HTTP lokal ESP32 pada jaringan Wi-Fi yang sama.
+              </p>
+            </div>
+          )}
+        </div>
+
         {/* Theme Appearance Selector */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-100 dark:border-slate-800">
           <div>
@@ -220,31 +337,6 @@ export const Settings: React.FC<SettingsProps> = ({
               }`}
             />
           </button>
-        </div>
-
-        {/* ESP32 URL */}
-        <div className="space-y-2">
-          <label
-            htmlFor="esp32-url"
-            className="block text-sm font-semibold text-slate-800 dark:text-slate-200"
-          >
-            URL ESP32 (
-            <code className="text-xs font-mono text-slate-500 dark:text-slate-400">
-              ESP32_BASE_URL
-            </code>
-            )
-          </label>
-          <input
-            id="esp32-url"
-            type="url"
-            value={urlInput}
-            onChange={(e) => setUrlInput(e.target.value)}
-            placeholder="http://192.168.43.225"
-            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 text-sm text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/25 focus:border-emerald-500"
-          />
-          <p className="text-xs text-slate-400 dark:text-slate-500">
-            Alamat HTTP lokal ESP32 pada jaringan Wi-Fi yang sama.
-          </p>
         </div>
 
         {/* Mode & Max Duration */}

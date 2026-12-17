@@ -33,9 +33,14 @@
 #include <LiquidCrystal_I2C.h>
 #include <DHT.h>
 
-// ===================== 1. KONFIGURASI WI-FI & LOKASI =====================
+// ===================== 1. KONFIGURASI WI-FI, CLOUD FIREBASE & LOKASI =====================
 const char* WIFI_SSID = "NAMA_WIFI_ANDA";
 const char* WIFI_PASSWORD = "PASSWORD_WIFI_ANDA";
+
+// URL Firebase Realtime Database (untuk kontrol dari HP lewat Vercel HTTPS)
+// Contoh: "https://kebunku-iot-default-rtdb.asia-southeast1.firebasedatabase.app"
+// Biarkan kosong "" jika hanya memakai HTTP lokal
+const char* FIREBASE_DB_URL = "";
 
 // Koordinat kebun untuk Open-Meteo (samakan dengan Pengaturan di Web)
 const char* OPEN_METEO_LAT = "-6.2088";
@@ -94,6 +99,15 @@ unsigned long lastLcdReinitMs = 0;
 uint8_t lcdPage = 0;
 
 constexpr unsigned long LCD_REINIT_INTERVAL_MS = 60UL * 1000UL;
+constexpr unsigned long FIREBASE_PUSH_INTERVAL_MS = 3000UL;
+constexpr unsigned long FIREBASE_CMD_INTERVAL_MS = 2000UL;
+
+unsigned long lastFirebasePushMs = 0;
+unsigned long lastFirebaseCmdMs = 0;
+unsigned long cloudHeartbeat = 0;
+double lastProcessedCmdId = 0;
+double lastProcessedModeTs = 0;
+double lastProcessedSettingsTs = 0;
 
 // Pulihkan LCD I2C jika terkena noise EMI saat relay/pompa menyala atau mati
 void recoverLcd() {
@@ -415,6 +429,106 @@ void handlePostSettings() {
   server.send(200, "application/json", "{\"ok\":true}");
 }
 
+// ===================== 9B. CLOUD SYNC FIREBASE RTDB (UNTUK VERCEL & HP) =====================
+bool isFirebaseEnabled() {
+  return strlen(FIREBASE_DB_URL) > 10 && WiFi.status() == WL_CONNECTED;
+}
+
+void pushStatusToFirebase() {
+  if (!isFirebaseEnabled()) return;
+
+  WiFiClientSecure client;
+  client.setInsecure();
+  HTTPClient http;
+
+  String url = String(FIREBASE_DB_URL) + "/kebunku/status.json";
+  if (!http.begin(client, url)) return;
+
+  http.setTimeout(5000);
+  http.addHeader("Content-Type", "application/json");
+
+  JsonDocument doc;
+  bool isValidData = soilValid && weatherValid;
+  cloudHeartbeat++;
+
+  doc["soilMoisture"] = round(soilMoisture);
+  doc["temperature"] = round(airTemperature * 10.0f) / 10.0f;
+  doc["airHumidity"] = round(airHumidity);
+  doc["rainChance"] = weatherValid ? round(rainChance) : -1;
+  doc["fuzzyDuration"] = isValidData ? fuzzyDuration : 0;
+  doc["pumpStatus"] = pumpStatus;
+  doc["pumpRemainingSeconds"] = getRemainingPumpSeconds();
+  doc["mode"] = currentMode;
+  doc["maxDuration"] = maxDuration;
+  doc["isValidData"] = isValidData;
+  doc["heartbeat"] = cloudHeartbeat;
+
+  String payload;
+  serializeJson(doc, payload);
+  http.PUT(payload);
+  http.end();
+}
+
+void pollCommandsFromFirebase() {
+  if (!isFirebaseEnabled()) return;
+
+  WiFiClientSecure client;
+  client.setInsecure();
+  HTTPClient http;
+
+  String url = String(FIREBASE_DB_URL) + "/kebunku/command.json";
+  if (!http.begin(client, url)) return;
+
+  http.setTimeout(5000);
+  int code = http.GET();
+  if (code == HTTP_CODE_OK) {
+    String body = http.getString();
+    if (body != "null" && body.length() > 2) {
+      JsonDocument doc;
+      if (deserializeJson(doc, body) == DeserializationError::Ok) {
+        bool stateChanged = false;
+
+        double modeTs = doc["modeUpdatedAt"] | 0.0;
+        if (modeTs > lastProcessedModeTs) {
+          String nextMode = doc["mode"] | "auto";
+          if (nextMode == "auto" || nextMode == "manual") {
+            currentMode = nextMode;
+            lastProcessedModeTs = modeTs;
+            stateChanged = true;
+          }
+        }
+
+        double settingsTs = doc["settingsUpdatedAt"] | 0.0;
+        if (settingsTs > lastProcessedSettingsTs) {
+          int reqMax = doc["maxDuration"] | HARD_MAX_PUMP_SECONDS;
+          maxDuration = max(1, min(reqMax, HARD_MAX_PUMP_SECONDS));
+          lastProcessedSettingsTs = settingsTs;
+          stateChanged = true;
+        }
+
+        double cmdId = doc["commandId"] | 0.0;
+        if (cmdId > lastProcessedCmdId) {
+          lastProcessedCmdId = cmdId;
+          String action = doc["action"] | "off";
+          int dur = doc["durationSeconds"] | 0;
+          if (action == "on") {
+            startPump(dur);
+          } else {
+            stopPump(true);
+          }
+          stateChanged = true;
+        }
+
+        if (stateChanged) {
+          updateLcdDisplay();
+          pushStatusToFirebase();
+        }
+      }
+    }
+  }
+  http.end();
+}
+
 // ===================== 10. SETUP & LOOP =====================
 void setup() {
   Serial.begin(115200);
@@ -521,5 +635,17 @@ void loop() {
   if (now - lastLcdRefreshMs >= lcdInterval) {
     lastLcdRefreshMs = now;
     updateLcdDisplay();
+  }
+
+  // 6. Sinkronisasi Cloud Firebase RTDB (untuk kontrol dari HP lewat Vercel HTTPS)
+  if (isFirebaseEnabled()) {
+    if (now - lastFirebaseCmdMs >= FIREBASE_CMD_INTERVAL_MS) {
+      lastFirebaseCmdMs = now;
+      pollCommandsFromFirebase();
+    }
+    if (now - lastFirebasePushMs >= FIREBASE_PUSH_INTERVAL_MS) {
+      lastFirebasePushMs = now;
+      pushStatusToFirebase();
+    }
   }
 }
