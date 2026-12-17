@@ -4,6 +4,7 @@ import {
   CloudRain,
   Cpu,
   Droplets,
+  Loader2,
   Play,
   Power,
   ShieldCheck,
@@ -43,6 +44,7 @@ interface ControlProps {
   esp32Connection: Esp32ConnectionState;
   autoPostponed: boolean;
   actionMessage: string | null;
+  commandBusy: boolean;
   onDismissMessage: () => void;
   onModeChange: (mode: IrrigationMode) => void;
   onStartPump: (seconds: number) => void;
@@ -63,6 +65,7 @@ export const Control: React.FC<ControlProps> = ({
   esp32Connection,
   autoPostponed,
   actionMessage,
+  commandBusy,
   onDismissMessage,
   onModeChange,
   onStartPump,
@@ -385,16 +388,20 @@ export const Control: React.FC<ControlProps> = ({
                   <div className="flex flex-col sm:flex-row gap-2.5">
                     <button
                       type="button"
-                      disabled={isOffline || isWatering || safeManualDuration <= 0}
+                      disabled={isOffline || commandBusy || isWatering || safeManualDuration <= 0}
                       onClick={() => onStartPump(safeManualDuration)}
                       className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white text-sm font-semibold shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      <Play className="w-4 h-4 fill-current" />
-                      Nyalakan Pompa
+                      {commandBusy ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Play className="w-4 h-4 fill-current" />
+                      )}
+                      {commandBusy ? 'Mengirim...' : 'Nyalakan Pompa'}
                     </button>
                     <button
                       type="button"
-                      disabled={isOffline || !isWatering}
+                      disabled={isOffline || commandBusy || !isWatering}
                       onClick={onStopPump}
                       className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border border-rose-200/70 dark:border-rose-800/60 text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                     >

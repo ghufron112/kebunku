@@ -83,6 +83,7 @@ export function App() {
               chartRange={system.chartRange}
               autoPostponed={system.autoPostponed}
               actionMessage={system.actionMessage}
+              commandBusy={system.commandBusy}
               onDismissMessage={() => system.setActionMessage(null)}
               onChartRangeChange={system.setChartRange}
               onModeChange={system.changeMode}
@@ -107,6 +108,7 @@ export function App() {
                 esp32Connection={system.esp32Connection}
                 autoPostponed={system.autoPostponed}
                 actionMessage={system.actionMessage}
+                commandBusy={system.commandBusy}
                 onDismissMessage={() => system.setActionMessage(null)}
                 onModeChange={system.changeMode}
                 onStartPump={system.startPump}

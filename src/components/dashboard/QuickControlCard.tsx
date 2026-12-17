@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, Play, Sliders, Square } from 'lucide-react';
+import { ArrowRight, Loader2, Play, Sliders, Square } from 'lucide-react';
 import { IrrigationMode, PumpStatus } from '../../types/irrigation';
 import { clampIrrigationDuration } from '../../utils/formatters';
 
@@ -10,6 +10,7 @@ interface QuickControlCardProps {
   maxDuration: number;
   autoPostponed: boolean;
   disabled?: boolean;
+  busy?: boolean;
   onModeChange: (mode: IrrigationMode) => void;
   onStartPump: (seconds: number) => void;
   onStopPump: () => void;
@@ -24,6 +25,7 @@ export const QuickControlCard: React.FC<QuickControlCardProps> = ({
   maxDuration,
   autoPostponed,
   disabled = false,
+  busy = false,
   onModeChange,
   onStartPump,
   onStopPump,
@@ -131,16 +133,20 @@ export const QuickControlCard: React.FC<QuickControlCardProps> = ({
           <>
             <button
               type="button"
-              disabled={disabled || isWatering || safeSelected <= 0}
+              disabled={disabled || busy || isWatering || safeSelected <= 0}
               onClick={() => onStartPump(safeSelected)}
               className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 text-white text-xs sm:text-sm font-semibold shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              <Play className="w-4 h-4 fill-current" />
-              Nyalakan Pompa
+              {busy ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Play className="w-4 h-4 fill-current" />
+              )}
+              {busy ? 'Mengirim...' : 'Nyalakan Pompa'}
             </button>
             <button
               type="button"
-              disabled={disabled || !isWatering}
+              disabled={disabled || busy || !isWatering}
               onClick={onStopPump}
               className="flex-1 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-300 border border-rose-200/70 dark:border-rose-800/60 text-xs sm:text-sm font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
             >

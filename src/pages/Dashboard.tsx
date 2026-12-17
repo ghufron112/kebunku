@@ -34,6 +34,7 @@ interface DashboardProps {
   chartRange: ChartRange;
   autoPostponed: boolean;
   actionMessage: string | null;
+  commandBusy: boolean;
   onDismissMessage: () => void;
   onChartRangeChange: (range: ChartRange) => void;
   onModeChange: (mode: IrrigationMode) => void;
@@ -56,6 +57,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
   chartRange,
   autoPostponed,
   actionMessage,
+  commandBusy,
   onDismissMessage,
   onChartRangeChange,
   onModeChange,
@@ -217,6 +219,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
             maxDuration={settings.maxDuration}
             autoPostponed={autoPostponed}
             disabled={isHardwareOffline}
+            busy={commandBusy}
             onModeChange={onModeChange}
             onStartPump={onStartPump}
             onStopPump={onStopPump}

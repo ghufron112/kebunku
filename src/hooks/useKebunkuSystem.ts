@@ -176,6 +176,7 @@ export function useKebunkuSystem() {
   const [telemetrySamples, setTelemetrySamples] = useState<TelemetrySample[]>(loadTelemetrySamples);
   const [chartRange, setChartRange] = useState<ChartRange>('today');
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [commandBusy, setCommandBusy] = useState<boolean>(false);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -189,6 +190,11 @@ export function useKebunkuSystem() {
   const activeRunRef = useRef<ActivePumpRun | null>(null);
   const lastEsp32PumpStatusRef = useRef<PumpStatus | null>(null);
   const cloudHeartbeatRef = useRef<{ value: number; changedAtMs: number } | null>(null);
+  const pendingOverrideRef = useRef<{
+    expectedPumpStatus?: PumpStatus;
+    expectedMode?: IrrigationMode;
+    expiresAtMs: number;
+  } | null>(null);
 
   const persistSettings = useCallback((next: SystemSettings) => {
     setSettings(next);
@@ -266,17 +272,54 @@ export function useKebunkuSystem() {
 
   const applyEsp32Snapshot = useCallback(
     (snapshot: SensorSnapshot) => {
-      setSensor(snapshot);
+      const now = Date.now();
+      const pending = pendingOverrideRef.current;
+      let effectiveSnapshot = snapshot;
+
+      if (pending) {
+        const pumpMatched =
+          !pending.expectedPumpStatus || snapshot.pumpStatus === pending.expectedPumpStatus;
+        const modeMatched = !pending.expectedMode || snapshot.mode === pending.expectedMode;
+
+        if ((pumpMatched && modeMatched) || now >= pending.expiresAtMs) {
+          pendingOverrideRef.current = null;
+        } else {
+          // Preserve optimistic pump/mode state while ESP32 processes the Cloud command
+          setSensor((prev) =>
+            prev
+              ? {
+                  ...snapshot,
+                  pumpStatus: pending.expectedPumpStatus ? prev.pumpStatus : snapshot.pumpStatus,
+                  pumpRemainingSeconds: pending.expectedPumpStatus
+                    ? prev.pumpRemainingSeconds
+                    : snapshot.pumpRemainingSeconds,
+                  mode: pending.expectedMode ? prev.mode : snapshot.mode,
+                }
+              : snapshot
+          );
+          setSensorError(null);
+          if (snapshot.isValidData) {
+            const rainForChart = weather.data?.rainChance ?? snapshot.rainChance;
+            setTelemetrySamples(appendTelemetrySample(snapshot.soilMoisture, rainForChart));
+          }
+          return;
+        }
+      }
+
+      setSensor(effectiveSnapshot);
       setSensorError(null);
 
       setSettings((prev) => {
-        if (prev.mode === snapshot.mode && prev.maxDuration === snapshot.maxDuration) {
+        if (
+          prev.mode === effectiveSnapshot.mode &&
+          prev.maxDuration === effectiveSnapshot.maxDuration
+        ) {
           return prev;
         }
         const synced: SystemSettings = {
           ...prev,
-          mode: snapshot.mode,
-          maxDuration: snapshot.maxDuration,
+          mode: effectiveSnapshot.mode,
+          maxDuration: effectiveSnapshot.maxDuration,
         };
         try {
           localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(synced));
@@ -287,20 +330,20 @@ export function useKebunkuSystem() {
       });
 
       const prevStatus = lastEsp32PumpStatusRef.current;
-      if (snapshot.pumpStatus === 'watering' && !activeRunRef.current) {
+      if (effectiveSnapshot.pumpStatus === 'watering' && !activeRunRef.current) {
         activeRunRef.current = {
           plannedDuration:
-            snapshot.pumpRemainingSeconds > 0
-              ? snapshot.pumpRemainingSeconds
-              : snapshot.fuzzyDuration,
-          mode: snapshot.mode,
-          soilMoisture: snapshot.soilMoisture,
-          rainChance: snapshot.rainChance,
+            effectiveSnapshot.pumpRemainingSeconds > 0
+              ? effectiveSnapshot.pumpRemainingSeconds
+              : effectiveSnapshot.fuzzyDuration,
+          mode: effectiveSnapshot.mode,
+          soilMoisture: effectiveSnapshot.soilMoisture,
+          rainChance: effectiveSnapshot.rainChance,
           startedAtMs: Date.now(),
         };
       } else if (
         prevStatus === 'watering' &&
-        snapshot.pumpStatus !== 'watering' &&
+        effectiveSnapshot.pumpStatus !== 'watering' &&
         activeRunRef.current
       ) {
         const run = activeRunRef.current;
@@ -314,15 +357,15 @@ export function useKebunkuSystem() {
           run.mode,
           run.soilMoisture,
           run.rainChance,
-          snapshot.pumpStatus === 'off' ? 'Dihentikan' : 'Selesai'
+          effectiveSnapshot.pumpStatus === 'off' ? 'Dihentikan' : 'Selesai'
         );
         activeRunRef.current = null;
       }
-      lastEsp32PumpStatusRef.current = snapshot.pumpStatus;
+      lastEsp32PumpStatusRef.current = effectiveSnapshot.pumpStatus;
 
-      if (snapshot.isValidData) {
-        const rainForChart = weather.data?.rainChance ?? snapshot.rainChance;
-        setTelemetrySamples(appendTelemetrySample(snapshot.soilMoisture, rainForChart));
+      if (effectiveSnapshot.isValidData) {
+        const rainForChart = weather.data?.rainChance ?? effectiveSnapshot.rainChance;
+        setTelemetrySamples(appendTelemetrySample(effectiveSnapshot.soilMoisture, rainForChart));
       }
     },
     [recordHistoryEntry, weather.data?.rainChance]
@@ -496,30 +539,39 @@ export function useKebunkuSystem() {
 
   const changeMode = useCallback(
     async (nextMode: IrrigationMode) => {
+      if (commandBusy) return;
       setActionMessage(null);
-      if (!settings.demoMode) {
-        try {
+      setCommandBusy(true);
+      pendingOverrideRef.current = {
+        expectedMode: nextMode,
+        expiresAtMs: Date.now() + 6000,
+      };
+      try {
+        if (!settings.demoMode) {
           if (settings.connectionMode === 'cloud') {
             await firebaseService.setMode(nextMode, settings.firebaseDbUrl);
           } else {
             await esp32Service.setMode(nextMode, settings.esp32BaseUrl);
           }
-        } catch (err) {
-          setActionMessage(
-            err instanceof Error ? err.message : 'Gagal mengubah mode pada ESP32'
-          );
-          return;
         }
+        const nextSettings: SystemSettings = { ...settings, mode: nextMode };
+        persistSettings(nextSettings);
+        setSensor((prev) => (prev ? { ...prev, mode: nextMode } : prev));
+      } catch (err) {
+        pendingOverrideRef.current = null;
+        setActionMessage(
+          err instanceof Error ? err.message : 'Gagal mengubah mode pada ESP32'
+        );
+      } finally {
+        setCommandBusy(false);
       }
-      const nextSettings: SystemSettings = { ...settings, mode: nextMode };
-      persistSettings(nextSettings);
-      setSensor((prev) => (prev ? { ...prev, mode: nextMode } : prev));
     },
-    [persistSettings, settings]
+    [commandBusy, persistSettings, settings]
   );
 
   const startPump = useCallback(
     async (requestedSeconds: number) => {
+      if (commandBusy) return;
       setActionMessage(null);
       const safeDuration = clampIrrigationDuration(requestedSeconds, settings.maxDuration);
       if (safeDuration <= 0) {
@@ -532,8 +584,14 @@ export function useKebunkuSystem() {
         return;
       }
 
-      if (!settings.demoMode) {
-        try {
+      setCommandBusy(true);
+      pendingOverrideRef.current = {
+        expectedPumpStatus: 'watering',
+        expiresAtMs: Date.now() + 6500,
+      };
+
+      try {
+        if (!settings.demoMode) {
           if (settings.connectionMode === 'cloud') {
             await firebaseService.controlPump(
               'on',
@@ -549,44 +607,53 @@ export function useKebunkuSystem() {
               settings.esp32BaseUrl
             );
           }
-        } catch (err) {
-          setActionMessage(
-            err instanceof Error ? err.message : 'Gagal menyalakan pompa pada ESP32'
-          );
-          return;
         }
+
+        const soil = sensor?.soilMoisture ?? 35;
+        const rain = effectiveRainChance ?? 20;
+        activeRunRef.current = {
+          plannedDuration: safeDuration,
+          mode: settings.mode,
+          soilMoisture: soil,
+          rainChance: rain,
+          startedAtMs: Date.now(),
+        };
+        lastEsp32PumpStatusRef.current = 'watering';
+
+        setSensor((prev) =>
+          prev
+            ? {
+                ...prev,
+                pumpStatus: 'watering',
+                pumpRemainingSeconds: safeDuration,
+                lastUpdated: new Date().toISOString(),
+              }
+            : prev
+        );
+        setActionMessage(`Pompa menyiram selama ${safeDuration} detik (maks. 60 detik).`);
+      } catch (err) {
+        pendingOverrideRef.current = null;
+        setActionMessage(
+          err instanceof Error ? err.message : 'Gagal menyalakan pompa pada ESP32'
+        );
+      } finally {
+        setCommandBusy(false);
       }
-
-      const soil = sensor?.soilMoisture ?? 35;
-      const rain = effectiveRainChance ?? 20;
-      activeRunRef.current = {
-        plannedDuration: safeDuration,
-        mode: settings.mode,
-        soilMoisture: soil,
-        rainChance: rain,
-        startedAtMs: Date.now(),
-      };
-      lastEsp32PumpStatusRef.current = 'watering';
-
-      setSensor((prev) =>
-        prev
-          ? {
-              ...prev,
-              pumpStatus: 'watering',
-              pumpRemainingSeconds: safeDuration,
-              lastUpdated: new Date().toISOString(),
-            }
-          : prev
-      );
-      setActionMessage(`Pompa menyiram selama ${safeDuration} detik (maks. 60 detik).`);
     },
-    [autoPostponed, effectiveRainChance, sensor?.soilMoisture, settings]
+    [autoPostponed, commandBusy, effectiveRainChance, sensor?.soilMoisture, settings]
   );
 
   const stopPump = useCallback(async () => {
+    if (commandBusy) return;
     setActionMessage(null);
-    if (!settings.demoMode) {
-      try {
+    setCommandBusy(true);
+    pendingOverrideRef.current = {
+      expectedPumpStatus: 'off',
+      expiresAtMs: Date.now() + 6000,
+    };
+
+    try {
+      if (!settings.demoMode) {
         if (settings.connectionMode === 'cloud') {
           await firebaseService.controlPump(
             'off',
@@ -597,40 +664,42 @@ export function useKebunkuSystem() {
         } else {
           await esp32Service.controlPump('off', 0, settings.maxDuration, settings.esp32BaseUrl);
         }
-      } catch (err) {
-        setActionMessage(
-          err instanceof Error ? err.message : 'Gagal mematikan pompa pada ESP32'
-        );
-        return;
       }
-    }
 
-    const run = activeRunRef.current;
-    if (run && sensor && sensor.pumpStatus === 'watering') {
-      const elapsed = Math.max(1, run.plannedDuration - sensor.pumpRemainingSeconds);
-      recordHistoryEntry(
-        elapsed,
-        run.mode,
-        run.soilMoisture,
-        run.rainChance,
-        'Dihentikan'
+      const run = activeRunRef.current;
+      if (run && sensor && sensor.pumpStatus === 'watering') {
+        const elapsed = Math.max(1, run.plannedDuration - sensor.pumpRemainingSeconds);
+        recordHistoryEntry(
+          elapsed,
+          run.mode,
+          run.soilMoisture,
+          run.rainChance,
+          'Dihentikan'
+        );
+        activeRunRef.current = null;
+      }
+      lastEsp32PumpStatusRef.current = 'off';
+
+      setSensor((prev) =>
+        prev
+          ? {
+              ...prev,
+              pumpStatus: 'off',
+              pumpRemainingSeconds: 0,
+              lastUpdated: new Date().toISOString(),
+            }
+          : prev
       );
-      activeRunRef.current = null;
+      setActionMessage('Pompa dimatikan.');
+    } catch (err) {
+      pendingOverrideRef.current = null;
+      setActionMessage(
+        err instanceof Error ? err.message : 'Gagal mematikan pompa pada ESP32'
+      );
+    } finally {
+      setCommandBusy(false);
     }
-    lastEsp32PumpStatusRef.current = 'off';
-
-    setSensor((prev) =>
-      prev
-        ? {
-            ...prev,
-            pumpStatus: 'off',
-            pumpRemainingSeconds: 0,
-            lastUpdated: new Date().toISOString(),
-          }
-        : prev
-    );
-    setActionMessage('Pompa dimatikan.');
-  }, [recordHistoryEntry, sensor, settings]);
+  }, [commandBusy, recordHistoryEntry, sensor, settings]);
 
   const updateSettings = useCallback(
     async (partial: Partial<SystemSettings>) => {
@@ -780,6 +849,7 @@ export function useKebunkuSystem() {
     chartData,
     autoPostponed,
     actionMessage,
+    commandBusy,
     setActionMessage,
     changeMode,
     startPump,
