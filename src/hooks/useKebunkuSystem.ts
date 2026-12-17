@@ -83,13 +83,17 @@ function loadSettings(): SystemSettings {
     const parsed = JSON.parse(raw) as Partial<SystemSettings>;
     const storedUrl = normalizeBaseUrl(parsed.esp32BaseUrl || DEFAULT_SETTINGS.esp32BaseUrl);
     const migratedFromOldDefault = storedUrl === 'http://192.168.4.1';
+    const storedFirebaseUrl = normalizeFirebaseUrl(parsed.firebaseDbUrl || '');
+    const isHttpsOrigin =
+      typeof window !== 'undefined' && window.location.protocol === 'https:';
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
-      connectionMode: parsed.connectionMode ?? DEFAULT_SETTINGS.connectionMode,
-      firebaseDbUrl: normalizeFirebaseUrl(
-        parsed.firebaseDbUrl ?? DEFAULT_SETTINGS.firebaseDbUrl
-      ),
+      connectionMode:
+        isHttpsOrigin && !storedFirebaseUrl
+          ? 'cloud'
+          : (parsed.connectionMode ?? DEFAULT_SETTINGS.connectionMode),
+      firebaseDbUrl: storedFirebaseUrl || DEFAULT_SETTINGS.firebaseDbUrl,
       esp32BaseUrl: migratedFromOldDefault ? DEFAULT_SETTINGS.esp32BaseUrl : storedUrl,
       demoMode: migratedFromOldDefault ? false : (parsed.demoMode ?? DEFAULT_SETTINGS.demoMode),
       maxDuration: clampIrrigationDuration(

@@ -40,7 +40,7 @@ const char* WIFI_PASSWORD = "PASSWORD_WIFI_ANDA";
 // URL Firebase Realtime Database (untuk kontrol dari HP lewat Vercel HTTPS)
 // Contoh: "https://kebunku-iot-default-rtdb.asia-southeast1.firebasedatabase.app"
 // Biarkan kosong "" jika hanya memakai HTTP lokal
-const char* FIREBASE_DB_URL = "";
+const char* FIREBASE_DB_URL = "https://smartgarden-b3cf0-default-rtdb.asia-southeast1.firebasedatabase.app";
 
 // Koordinat kebun untuk Open-Meteo (samakan dengan Pengaturan di Web)
 const char* OPEN_METEO_LAT = "-6.2088";

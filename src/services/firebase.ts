@@ -6,7 +6,8 @@ import { clampIrrigationDuration, MAX_PUMP_SECONDS } from '../utils/formatters';
  * Example: https://kebunku-iot-default-rtdb.asia-southeast1.firebasedatabase.app
  */
 export const DEFAULT_FIREBASE_DB_URL: string =
-  import.meta.env.VITE_FIREBASE_DB_URL || '';
+  import.meta.env.VITE_FIREBASE_DB_URL ||
+  'https://smartgarden-b3cf0-default-rtdb.asia-southeast1.firebasedatabase.app';
 
 const REQUEST_TIMEOUT_MS = 6000;
 
